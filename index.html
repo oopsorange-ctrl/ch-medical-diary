@@ -56,6 +56,7 @@ small{font-size:.8em}
 .lbl:first-child{margin-top:0}
 .grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(var(--w,150px),1fr))}
 .chip{background:#fff;border:2px solid var(--gb);border-radius:15px;min-height:62px;padding:10px 12px;font-size:19px;font-weight:700;line-height:1.3}
+.chip{white-space:pre-line;overflow-wrap:anywhere}
 .chip:hover{border-color:var(--g)}
 .chip.on{background:var(--gl);border-color:var(--g);box-shadow:inset 0 0 0 2px var(--g);color:var(--gd)}
 .chip.on::before{content:"✓ ";color:var(--g)}
@@ -70,9 +71,18 @@ small{font-size:.8em}
 .picked{margin-top:14px;padding-top:12px;border-top:1px dashed var(--gb);font-size:15px;color:var(--mut)}
 .tag{display:inline-block;background:var(--gl);color:var(--gd);border-radius:20px;padding:4px 12px;margin:3px 4px 3px 0;font-weight:700;font-size:15px}
 .note{background:var(--ambg);color:var(--amb);border-radius:12px;padding:12px 14px;font-weight:700;margin:12px 0;font-size:15.5px}
+.seg{display:flex;gap:8px;margin-bottom:6px}
+.seg button{border:2px solid var(--gb);background:#fff;border-radius:30px;padding:9px 22px;font-size:17px;font-weight:800;color:var(--mut)}
+.seg button.on{background:var(--g);border-color:var(--g);color:#fff}
+.idle{background:var(--ambg);color:var(--amb);font-weight:800;padding:12px 26px;display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:17px}
+.trow{display:grid;grid-template-columns:90px 1fr 1fr auto;gap:8px;align-items:start;padding:8px 0;border-bottom:1px solid var(--gl)}
+.lrow{display:grid;grid-template-columns:130px 1fr;gap:8px;align-items:center;margin-bottom:6px;font-size:14.5px;font-weight:700}
+@media (max-width:640px){.trow{grid-template-columns:1fr}}
 .err{background:var(--redbg);color:var(--red);border-radius:12px;padding:12px 14px;font-weight:700;margin-bottom:12px}
 textarea.ta,input.in,select.in{width:100%;border:2px solid var(--gb);border-radius:12px;padding:11px 13px;font-size:17px;background:#fff}
 textarea.ta{resize:none}
+.trow textarea.ta{resize:vertical;font-size:15px;padding:8px 10px}
+.trow select.in,.lrow input.in{font-size:15px;padding:8px 10px}
 dl.sum{display:grid;grid-template-columns:110px 1fr;font-size:17px;margin-top:6px}
 dl.sum dt,dl.sum dd{padding:9px 0;border-bottom:1px solid var(--gl)}
 dl.sum dt{color:var(--mut);font-weight:700} dl.sum dd{font-weight:700;overflow-wrap:anywhere}
@@ -179,7 +189,7 @@ const FLAG_OUT=['조퇴','병원외진/후송'];
 
 /* ---------- 저장소 (IndexedDB) ---------- */
 let db;
-const S={students:[],items:[],care:[],settings:{},symptoms:{},treats:[]};
+const S={students:[],items:[],care:[],settings:{},symptoms:{},treats:[],labels:{}};
 let visits=[],rentals=[];
 function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('medical_diary_v6',1);
  r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('kv',{keyPath:'k'});d.createObjectStore('visits',{keyPath:'id'});d.createObjectStore('rentals',{keyPath:'id'});};
@@ -201,6 +211,7 @@ async function load(){
  S.settings=m.settings||{showNames:true};
  S.symptoms=m.symptoms||clone(DEF_SYMPTOMS);
  S.treats=m.treats||clone(DEF_TREATS);
+ S.labels=m.labels||clone(FRIENDLY);
  for(const k of Object.keys(S)) if(!(k in m)) await saveKV(k);
  visits=await dbAll('visits');rentals=await dbAll('rentals');
  if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{});
@@ -215,6 +226,11 @@ const vLabel=v=>`${v.snap.grade}학년 ${v.snap.cls}반 ${v.snap.num}번 ${v.sna
 const careOf=id=>S.care.find(c=>c.studentId===id);
 const catOf=sym=>Object.keys(S.symptoms).find(c=>S.symptoms[c].includes(sym))||'기타';
 const kindOf=n=>(S.treats.find(t=>t.name===n)||{}).kind||'처치';
+const koSort=(a,b)=>a.trim().localeCompare(b.trim(),'ko');
+const catLabel=c=>(S.labels[c]||'').trim()||c;
+/* 목록에서 지워졌거나 이름이 바뀐 항목은, 기록 당시 '약'이었으면 계속 약으로 둠 */
+const isMed=(n,d)=>S.treats.some(t=>t.name===n)?kindOf(n)==='약':(d.wasMeds||[]).includes(n);
+const idleMin=()=>S.settings.idleMin||3;
 const outCount=id=>rentals.filter(r=>r.itemId===id&&r.status==='out').length;
 const avail=it=>Math.max(0,it.total-outCount(it.id));
 const isFlag=v=>v.meds.length>0||FLAG_OUT.includes(v.outcome);
@@ -250,8 +266,10 @@ function homeHTML(){return header('<button class="ghost" data-act="goTeacher">�
 /* ---------- 학생 입력 (4단계) ---------- */
 const blankD=t=>({grade:'',cls:'',studentId:'',symptoms:[],treats:[],rent:'',outcome:'',memo:'',date:t?today():''});
 function openWiz(o={}){clearTimeout(doneTimer);W={step:1,teacher:!!o.teacher,editId:o.editId||null,area:Object.keys(S.symptoms)[0],fix:false,err:'',done:false,d:o.d||blankD(o.teacher)};armWiz();render()}
-function closeWiz(){const t=W&&W.teacher;W=null;clearTimeout(wizTimer);clearTimeout(doneTimer);render();}
-function armWiz(){clearTimeout(wizTimer);if(W&&!W.teacher&&!W.done)wizTimer=setTimeout(closeWiz,60000)}
+function closeWiz(){W=null;clearTimeout(wizTimer);clearTimeout(doneTimer);render();}
+function armWiz(){clearTimeout(wizTimer);const b=$('idle');if(b)b.remove();if(W&&!W.teacher&&!W.done)wizTimer=setTimeout(warnWiz,idleMin()*60000-30000)}
+/* 닫히기 30초 전에 알려 줌. 입력 중인 칸이 흐트러지지 않게 다시 그리지 않고 띠만 붙임 */
+function warnWiz(){const m=document.querySelector('.modal');if(m)m.insertAdjacentHTML('afterbegin','<div class="idle" id="idle" role="alert"><span>⏰ 30초 뒤에 처음 화면으로 돌아가요.</span><button class="btn amb">계속 입력하기</button></div>');wizTimer=setTimeout(closeWiz,30000)}
 const chip=(label,on,act,v,sub,cls='',dis=false)=>`<button type="button" class="chip ${on?'on':''} ${cls}" aria-pressed="${!!on}" data-act="${act}" data-v="${esc(v)}" ${dis?'disabled':''}>${esc(label)}${sub?`<small class="${cls==='am'?'am':''}">${esc(sub)}</small>`:''}</button>`;
 const STEPNAME=['누구예요?','어디가 아파요?','무엇을 받았어요?','마무리'];
 const STEPQ=[['본인을 찾아 눌러 주세요','학년 → 반 → 번호 순서로 눌러요.'],['어디가 불편한가요?','왼쪽에서 부위를 고르고, 오른쪽에서 증상을 눌러요. 여러 개 골라도 돼요.'],['받은 처치와 약, 빌린 물품을 골라 주세요','해당하는 것을 모두 눌러요. 없으면 그냥 다음으로 가요.'],['마지막으로 확인해 주세요','결과를 고르고, 선생님께 전할 말이 있으면 적어요.']];
@@ -278,21 +296,26 @@ function s1(){
 }
 function s2(){
  const d=W.d,cats=Object.keys(S.symptoms);
- const left=cats.map(c=>{const n=d.symptoms.filter(s=>catOf(s)===c).length;return `<button type="button" class="area ${c===W.area?'cur':''}" data-act="area" data-v="${esc(c)}">${esc(FRIENDLY[c]||c)}${n?`<i>${n}</i>`:''}</button>`}).join('');
+ const left=cats.map(c=>{const n=d.symptoms.filter(s=>catOf(s)===c).length;return `<button type="button" class="area ${c===W.area?'cur':''}" data-act="area" data-v="${esc(c)}">${esc(catLabel(c))}${n?`<i>${n}</i>`:''}</button>`}).join('');
  const right=(S.symptoms[W.area]||[]).map(s=>chip(s,d.symptoms.includes(s),'sym',s)).join('');
  const sel=d.symptoms.length?d.symptoms.map(s=>`<span class="tag">${esc(s)}</span>`).join(''):'아직 고른 증상이 없어요.';
  return `<div class="two"><div class="areas">${left}</div><div><div class="grid" style="--w:170px">${right}</div><div class="picked"><b>고른 증상</b><br>${sel}</div></div></div>`;
 }
 function s3(){
  const d=W.d,sym=d.symptoms;
- const sc=t=>t.tags.filter(x=>sym.includes(x)).length;
- const ord=k=>S.treats.filter(t=>(k==='약')===(t.kind==='약')).map((t,i)=>({t,i,s:sc(t)})).sort((a,b)=>b.s-a.s||a.i-b.i);
- const g=(k)=>`<div class="grid" style="--w:215px">${ord(k).map(({t,s})=>chip(t.name,d.treats.includes(t.name),'tr',t.name,k==='약'?(s?'추천 · 선생님 확인 필요':'선생님 확인 필요'):(s?'추천':''),k==='약'?'am':'')).join('')}</div>`;
+ const isRec=t=>t.tags.some(x=>sym.includes(x));
+ const hasRec=S.treats.some(isRec),tab=hasRec?(W.trTab||'rec'):'all';
+ /* 목록에 없는 예전 항목도 해제할 수 있게 전체 보기에 넣음 */
+ const all=[...S.treats,...d.treats.filter(n=>!S.treats.some(t=>t.name===n)).map(n=>({kind:isMed(n,d)?'약':'처치',name:n,tags:[]}))];
+ const list=k=>all.filter(t=>(k==='약')===(t.kind==='약')&&(tab==='all'||isRec(t))).sort((a,b)=>koSort(a.name,b.name));
+ const g=k=>{const l=list(k);return l.length?`<div class="grid" style="--w:215px">${l.map(t=>chip(t.name,d.treats.includes(t.name),'tr',t.name,k==='약'?'선생님 확인 필요':'',k==='약'?'am':'')).join('')}</div>`:`<div class="mut">${tab==='rec'?'추천 항목이 없어요. 「전체 보기」에서 골라 주세요.':'등록된 항목이 없어요.'}</div>`};
+ const seg=`<div class="seg">${hasRec?`<button type="button" class="${tab==='rec'?'on':''}" data-act="trTab" data-v="rec">추천</button>`:''}<button type="button" class="${tab==='all'?'on':''}" data-act="trTab" data-v="all">전체 보기</button></div>`;
+ const sel=d.treats.length?`<div><span class="mut">고른 것:</span> ${d.treats.map(n=>`<span class="tag">${esc(n)}</span>`).join('')}</div>`:'';
  let rent='';
  if(W.editId)rent=`<div class="note">대여 물품은 선생님 화면의 「대여·반납」에서 관리해요.</div>`;
  else{const its=S.items.map(it=>{const a=avail(it);return chip(it.name,d.rent===it.id,'rent',it.id,a?`남은 수량 ${a}개`:'모두 대여 중','',!a)}).join('');
   rent=`<div class="lbl">빌려 가는 물품 (하나만)</div><div class="grid" style="--w:150px">${chip('없음',!d.rent,'rent','')}${its}</div>`}
- return `<div class="lbl">처치</div>${g('처치')}<div class="lbl">약 — 보건 선생님께 받은 약만 골라 주세요</div>${g('약')}${rent}`;
+ return `${seg}${sel}<div class="lbl">처치</div>${g('처치')}<div class="lbl">약 — 보건 선생님께 받은 약만 골라 주세요</div>${g('약')}${rent}`;
 }
 function s4(){
  const d=W.d,s=stuById(d.studentId);
@@ -301,7 +324,7 @@ function s4(){
  const rows=[['학생',s?stuLabel(s):'-',1],['증상',d.symptoms.join(', '),2],['받은 처치',d.treats.join(', ')||'없음',3]];
  if(!W.editId)rows.push(['대여',rn||'없음',3]);
  const sm=rows.map(([k,v,to])=>`<dt>${k}</dt><dd>${esc(v)} <button class="link" data-act="fix" data-v="${to}">고치기</button></dd>`).join('');
- const hasMed=d.treats.some(n=>kindOf(n)==='약');
+ const hasMed=d.treats.some(n=>isMed(n,d));
  return `${W.teacher?`<div class="lbl">방문 일자</div><input class="in s" type="date" id="wdate" data-inp="wdate" value="${esc(d.date)}" style="margin-bottom:8px">`:''}
  <div class="lbl">사후 결과</div><div class="grid" style="--w:190px">${out}</div>
  <div class="lbl">선생님께 전할 말 (없으면 비워 두세요)</div><textarea class="ta" id="memo" data-inp="memo" rows="3" maxlength="300" placeholder="예: 체육 시간에 발목을 접질렸어요.">${esc(d.memo)}</textarea>
@@ -310,7 +333,7 @@ function s4(){
 }
 async function saveWiz(){
  const d=W.d,s=stuById(d.studentId);if(!s||!d.outcome)return;
- const now=new Date(),meds=d.treats.filter(n=>kindOf(n)==='약'),cares=d.treats.filter(n=>kindOf(n)!=='약');
+ const now=new Date(),meds=d.treats.filter(n=>isMed(n,d)),cares=d.treats.filter(n=>!isMed(n,d));
  const base={studentId:s.id,snap:{grade:s.grade,cls:s.cls,num:s.num,name:s.name},symptoms:d.symptoms.slice(),cats:uniq(d.symptoms.map(catOf)),cares,meds,outcome:d.outcome,memo:d.memo.trim()};
  let v,newRental=null;
  if(W.editId){v=visits.find(x=>x.id===W.editId);if(!v)return closeWiz();Object.assign(v,base);if(d.date&&d.date!==v.date){v.date=d.date}v.reviewed=true;v.reviewedAt=Date.now()}
@@ -448,15 +471,26 @@ function tPeople(){
 }
 /* 설정·백업 */
 const symText=()=>Object.entries(S.symptoms).map(([k,v])=>`${k}: ${v.join(', ')}`).join('\n');
-const treatText=()=>S.treats.map(t=>`${t.kind}|${t.name}|${t.tags.join(', ')}`).join('\n');
+const treatRows=()=>S.treats.map(t=>({kind:t.kind==='약'?'약':'처치',name:t.name,tags:t.tags.join(', ')})).sort((a,b)=>(a.kind==='약')-(b.kind==='약')||koSort(a.name,b.name));
+const trowHTML=(r,i)=>`<div class="trow"><select class="in" data-chg="trow" data-i="${i}" data-k="kind">${['처치','약'].map(k=>`<option ${r.kind===k?'selected':''}>${k}</option>`).join('')}</select>
+<textarea class="ta" id="tr_name_${i}" rows="2" data-inp="trow" data-i="${i}" data-k="name" placeholder="처치·약 이름 (여러 줄 가능)" aria-label="이름">${esc(r.name)}</textarea>
+<textarea class="ta" id="tr_tags_${i}" rows="2" data-inp="trow" data-i="${i}" data-k="tags" placeholder="추천 증상 (쉼표나 줄바꿈으로 구분)" aria-label="추천 증상">${esc(r.tags)}</textarea>
+<button class="btn sm gray" data-act="trDel" data-v="${i}">삭제</button></div>`;
 function tSettings(){
  const lb=S.settings.lastBackup;
  return `<div class="cols"><div class="card"><h3>백업 (파일로 저장)</h3><p class="mut" style="margin-bottom:10px">마지막 백업: <b>${lb?new Date(lb).toLocaleString('ko-KR'):'없음'}</b><br>백업 파일에는 학생 건강 정보가 암호화되지 않은 채 들어 있어요. USB나 개인 폴더에 보관하고 함부로 공유하지 마세요.</p>
  <div class="row"><button class="btn" data-act="backup">백업 파일 내려받기</button><label class="btn out" style="cursor:pointer">백업 파일 불러오기<input type="file" accept=".json" data-chg="restoreFile" hidden></label></div></div>
  <div class="card"><h3>비밀번호 변경</h3><div class="row"><input class="in s" type="password" id="pw0" placeholder="현재 비밀번호" autocomplete="off"><input class="in s" type="password" id="pw1" placeholder="새 비밀번호 (4자 이상)" autocomplete="off"><input class="in s" type="password" id="pw2" placeholder="새 비밀번호 확인" autocomplete="off"></div><button class="btn" data-act="pwChange">변경</button></div></div>
- <div class="card"><h3>학생 화면</h3><label style="display:flex;gap:8px;align-items:center;font-weight:700"><input type="checkbox" data-chg="showNames" ${S.settings.showNames!==false?'checked':''}> 번호 버튼 아래에 이름 보이기 (끄면 번호만 보여요)</label></div>
+ <div class="card"><h3>학생 화면</h3><label style="display:flex;gap:8px;align-items:center;font-weight:700"><input type="checkbox" data-chg="showNames" ${S.settings.showNames!==false?'checked':''}> 번호 버튼 아래에 이름 보이기 (끄면 번호만 보여요)</label>
+  <div class="row" style="margin-top:12px"><b>입력이 없을 때 처음 화면으로 돌아가는 시간</b><select class="in s" data-chg="idleMin">${[1,2,3,5,10].map(m=>`<option value="${m}" ${idleMin()===m?'selected':''}>${m}분</option>`).join('')}</select></div></div>
  <div class="cols"><div class="card"><h3>증상 목록 편집</h3><p class="mut" style="margin-bottom:8px">한 줄에 한 계통: <b>계통이름: 증상1, 증상2, …</b></p>${fta('symTxt',12,'')}<button class="btn" style="margin-top:8px" data-act="saveSym">증상 목록 저장</button></div>
- <div class="card"><h3>처치·약 목록 편집</h3><p class="mut" style="margin-bottom:8px">한 줄에 하나: <b>처치|이름|추천 증상, …</b> 또는 <b>약|이름|추천 증상, …</b></p>${fta('trTxt',12,'')}<button class="btn" style="margin-top:8px" data-act="saveTr">처치·약 목록 저장</button></div></div>
+  <div class="card"><h3>부위 버튼에 보이는 이름</h3><p class="mut" style="margin-bottom:8px">학생 화면 2단계 왼쪽 버튼의 글자예요. 비워 두면 계통이름이 그대로 보여요. 일지·통계는 계통이름으로 기록돼요.</p>
+  ${Object.keys(S.symptoms).map((c,i)=>`<div class="lrow"><span>${esc(c)}</span><input class="in" id="lb_${i}" data-inp="label" data-k="${esc(c)}" value="${esc(T.labels[c]||'')}" placeholder="${esc(c)}" aria-label="${esc(c)} 표시 이름"></div>`).join('')}
+  <div class="row" style="margin-top:8px"><button class="btn" data-act="saveLabels">표시 이름 저장</button><button class="btn out" data-act="clearLabels">모두 비우기 (계통이름 그대로)</button></div></div></div>
+  <div class="card"><h3>처치·약 목록 편집</h3><p class="mut" style="margin-bottom:8px">이름과 추천 증상은 여러 줄로 쓸 수 있어요. 추천 증상은 위 「증상 목록」의 이름과 똑같이 적어야 추천에 떠요. 고친 뒤에는 꼭 저장을 눌러 주세요.</p>
+  <div class="row"><button class="btn out" data-act="trAdd">＋ 항목 추가</button><button class="btn" data-act="saveTr">처치·약 목록 저장</button></div>
+  ${T.trRows.map(trowHTML).join('')}
+  <div class="row" style="margin-top:10px"><button class="btn" data-act="saveTr">처치·약 목록 저장</button></div></div>
  <div class="card"><h3>전체 초기화</h3><p class="mut" style="margin-bottom:8px">모든 기록·학생·설정이 삭제돼요. 먼저 백업하세요.</p><button class="btn red" data-act="resetAll">전체 초기화</button></div>`;
 }
 
@@ -542,7 +576,8 @@ const A={
  pickC(v){const d=W.d;if(d.cls!==+v){d.cls=+v;d.studentId=''}render()},
  pickS(v){W.d.studentId=v;W.err='';if(W.fix){W.fix=false;W.step=4}else W.step=2;render()},
  area(v){W.area=v;render()},
- sym(v){const a=W.d.symptoms;W.d.symptoms=a.includes(v)?a.filter(x=>x!==v):[...a,v];render()},
+ sym(v){const a=W.d.symptoms;W.d.symptoms=a.includes(v)?a.filter(x=>x!==v):[...a,v];W.trTab='';render()},
+ trTab(v){W.trTab=v;render()},
  tr(v){const a=W.d.treats;W.d.treats=a.includes(v)?a.filter(x=>x!==v):[...a,v];render()},
  rent(v){W.d.rent=v;render()},
  out(v){W.d.outcome=v;render()},
@@ -552,7 +587,7 @@ const A={
  async rvOk(id){const v=visits.find(x=>x.id===id);v.reviewed=true;v.reviewedAt=Date.now();await safe(()=>dbPut('visits',v));render()},
  async rvAll(){const l=visits.filter(v=>!v.reviewed);if(!confirm(`${l.length}건을 모두 확인 처리할까요?\n(약·조퇴·병원 기록도 포함돼요)`))return;l.forEach(v=>{v.reviewed=true;v.reviewedAt=Date.now()});await safe(()=>dbPutMany('visits',l));render()},
  edit(id){const v=visits.find(x=>x.id===id);const s=stuById(v.studentId);
-  openWiz({teacher:true,editId:id,d:{grade:s?s.grade:'',cls:s?s.cls:'',studentId:v.studentId,symptoms:v.symptoms.slice(),treats:[...v.cares,...v.meds],rent:'',outcome:v.outcome,memo:v.memo,date:v.date}});W.step=4;render()},
+  openWiz({teacher:true,editId:id,d:{grade:s?s.grade:'',cls:s?s.cls:'',studentId:v.studentId,symptoms:v.symptoms.slice(),treats:[...v.cares,...v.meds],wasMeds:v.meds.slice(),rent:'',outcome:v.outcome,memo:v.memo,date:v.date}});W.step=4;render()},
  async del(id){const v=visits.find(x=>x.id===id);if(!confirm(`${vLabel(v)} (${v.date} ${v.time}) 기록을 삭제할까요?${v.rentalId?'\n대여 기록은 「대여·반납」에서 따로 정리해 주세요.':''}`))return;await safe(()=>dbDel('visits',id));visits=visits.filter(x=>x.id!==id);render()},
  range(v){const n=new Date(),t=ymd(n);
   if(v==='today')T.f.from=T.f.to=t;else if(v==='7'){T.f.from=ymd(new Date(Date.now()-6*864e5));T.f.to=t}
@@ -605,15 +640,29 @@ const A={
  async saveSym(){const o={};for(const line of (T.f.symTxt||symText()).split('\n')){const i=line.indexOf(':');if(i<1)continue;const k=line.slice(0,i).trim(),v=line.slice(i+1).split(',').map(x=>x.trim()).filter(Boolean);if(k&&v.length)o[k]=v}
   if(!Object.keys(o).length)return alert('읽을 수 있는 줄이 없어요. 「계통: 증상, 증상」 형식으로 써 주세요.');
   S.symptoms=o;await safe(()=>saveKV('symptoms'));delete T.f.symTxt;toast('증상 목록을 저장했어요');render()},
- async saveTr(){const a=[],seen=new Set();for(const line of (T.f.trTxt||treatText()).split('\n')){const p=line.split('|').map(x=>x.trim());if(p.length<2)continue;const [k,name]=p;if(!['처치','약'].includes(k)||!name||seen.has(name))continue;seen.add(name);a.push({kind:k,name,tags:(p[2]||'').split(',').map(x=>x.trim()).filter(Boolean)})}
-  if(!a.length)return alert('읽을 수 있는 줄이 없어요. 「처치|이름|증상, 증상」 또는 「약|이름|증상」 형식으로 써 주세요.');
-  S.treats=a;await safe(()=>saveKV('treats'));delete T.f.trTxt;toast('처치·약 목록을 저장했어요');render()},
+ trAdd(){T.trRows.unshift({kind:'처치',name:'',tags:''});render();$('tr_name_0').focus()},
+ trDel(i){const r=T.trRows[+i];if(r.name.trim()&&!confirm(`「${r.name.trim()}」 항목을 지울까요?\n(저장을 눌러야 반영돼요)`))return;T.trRows.splice(+i,1);render()},
+ async saveTr(){const a=[],seen=new Set(),dup=[];let noName=0;
+  for(const r of T.trRows){const name=r.name.replace(/\r/g,'').split('\n').map(x=>x.trim()).filter(Boolean).join('\n'),tags=uniq(r.tags.split(/[,\n]/).map(x=>x.trim()).filter(Boolean));
+   if(!name){if(tags.length)noName++;continue}
+   if(seen.has(name)){dup.push(name);continue}
+   seen.add(name);a.push({kind:r.kind,name,tags})}
+  if(noName)return alert('이름이 비어 있는 항목이 있어요. 이름을 적거나 삭제해 주세요.');
+  if(dup.length)return alert('같은 이름이 두 번 있어요: '+dup.join(', '));
+  if(!a.length)return alert('항목이 하나도 없어요. 「＋ 항목 추가」로 넣어 주세요.');
+  S.treats=a;await safe(()=>saveKV('treats'));T.trRows=treatRows();render();
+  const known=new Set(Object.values(S.symptoms).flat()),bad=uniq(a.flatMap(t=>t.tags).filter(x=>!known.has(x)));
+  if(bad.length)alert('저장했어요.\n\n다만 아래 추천 증상은 「증상 목록」에 없어서 추천에 뜨지 않아요:\n'+bad.join(', '));else toast('처치·약 목록을 저장했어요')},
+ async saveLabels(){S.labels={...T.labels};await safe(()=>saveKV('labels'));toast('표시 이름을 저장했어요')},
+ clearLabels(){Object.keys(S.symptoms).forEach(c=>T.labels[c]='');render();toast('비웠어요. 「표시 이름 저장」을 눌러 주세요')},
  backup(){exportAll().then(()=>{toast('백업 파일을 내려받았어요');if(T)render()})},
  async resetAll(){if(prompt('모든 기록과 학생, 설정이 삭제돼요.\n계속하려면 「초기화」라고 입력하세요.')!=='초기화')return;
   await safe(async()=>{for(const n of ['kv','visits','rentals'])await dbClear(n)});location.reload()}
 };
 const I={
  memo(v){W.d.memo=v},
+ trow(v,t){T.trRows[+t.dataset.i][t.dataset.k]=v},
+ label(v,t){T.labels[t.dataset.k]=v},
  wdate(v){W.d.date=v},
  f(v,t){T.f[t.dataset.k]=v;if(t.dataset.k==='hq'||t.dataset.k==='logq'){T.limit=100;render()}}
 };
@@ -621,6 +670,8 @@ const C={
  f(v,t){T.f[t.dataset.k]=v;T.limit=100;render()},
  stu(v,t){const k=t.dataset.k,f=t.dataset.f,p=T[k]||(T[k]={g:'',c:'',s:''});p[f]=v;if(f==='g'){p.c='';p.s=''}if(f==='c')p.s='';render()},
  sy(v){T.sy=+v;render()},sm(v){T.sm=v;render()},
+ trow(v,t){T.trRows[+t.dataset.i][t.dataset.k]=v},
+ async idleMin(v){S.settings.idleMin=+v;await safe(()=>saveKV('settings'));toast('저장했어요')},
  pg(v){T.pg=v;T.pc='';render()},pc(v){T.pc=v;render()},
  async itemTotal(v,t){const it=S.items.find(i=>i.id===t.dataset.k);it.total=Math.max(0,parseInt(v)||0);await safe(()=>saveKV('items'));render()},
  async showNames(v,t){S.settings.showNames=t.checked;await safe(()=>saveKV('settings'))},
@@ -633,6 +684,7 @@ const C={
    await dbPutMany('kv',Object.keys(d.kv).map(k=>({k,v:d.kv[k]})));await dbPutMany('visits',d.visits);await dbPutMany('rentals',d.rentals||[])});
   await load();enterTeacher();toast('백업을 불러왔어요')};r.readAsText(f);t.value=''}
 };
+['pointerdown','wheel','touchmove'].forEach(n=>document.addEventListener(n,touch,{passive:true}));
 document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');touch();if(!b||b.disabled)return;const f=A[b.dataset.act];if(f)f(b.dataset.v,b)});
 document.addEventListener('input',e=>{touch();const t=e.target,k=t.dataset&&t.dataset.inp;if(k&&I[k])I[k](t.value,t)});
 document.addEventListener('change',e=>{touch();const t=e.target,k=t.dataset&&t.dataset.chg;if(k&&C[k])C[k](t.value,t)});
@@ -640,7 +692,7 @@ document.addEventListener('keydown',e=>{touch();const k=e.target.dataset&&e.targ
 
 /* 설정 탭의 목록 편집창은 처음 열 때 현재 값을 채움 */
 const _tSettings=tSettings;
-tSettings=function(){if(T.f.symTxt==null)T.f.symTxt=symText();if(T.f.trTxt==null)T.f.trTxt=treatText();return _tSettings()};
+tSettings=function(){if(T.f.symTxt==null)T.f.symTxt=symText();if(!T.trRows)T.trRows=treatRows();if(!T.labels)T.labels={...S.labels};return _tSettings()};
 
 load().then(render).catch(e=>{console.error(e);$('app').innerHTML='<div class="empty" style="padding:80px 20px">이 브라우저에서는 저장 기능을 쓸 수 없어요.<br>시크릿(InPrivate) 창이 아닌 일반 창에서 열어 주세요.<br><small>'+esc(e&&e.message)+'</small></div>'});
 </script>
